@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { Game, Player } from './core/game.ts';
 import { buildModel, crown, KINDS, ramp, type Kind, type Model } from './characters.ts';
+import { patternTexture, TILE } from './patterns.ts';
 
 export type RGB = [number, number, number];
 export const HEX = ['#4f9dff', '#ff8fa3', '#ffc24d', '#5fd68a', '#b28dff', '#ff9de2', '#4fcfe6', '#ffa25f', '#9ed46a', '#ff7a7a', '#d0a679', '#8c9eff', '#3fcfb0', '#f3cf4a'];
@@ -330,6 +331,7 @@ export class World3D {
       }
       // marching squares
       const top: number[] = [];
+      const uv: number[] = [];
       const wall: number[] = [];
       const wallCol: number[] = [];
       const yTop = TERR_TOP + id * 0.004;
@@ -359,7 +361,10 @@ export class World3D {
             }
           }
           const m = px.length;
-          for (let k = 1; k < m - 1; k++) top.push(px[0], yTop, pz[0], px[k], yTop, pz[k], px[k + 1], yTop, pz[k + 1]);
+          for (let k = 1; k < m - 1; k++) {
+            top.push(px[0], yTop, pz[0], px[k], yTop, pz[k], px[k + 1], yTop, pz[k + 1]);
+            uv.push(px[0] / TILE, -pz[0] / TILE, px[k] / TILE, -pz[k] / TILE, px[k + 1] / TILE, -pz[k + 1] / TILE);
+          }
           for (let k = 0; k < m; k++) {
             const k2 = (k + 1) % m;
             if (!edge[k] || !edge[k2]) continue;
@@ -372,6 +377,7 @@ export class World3D {
       if (top.length) {
         const tg = new THREE.BufferGeometry();
         tg.setAttribute('position', new THREE.Float32BufferAttribute(top, 3));
+        tg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         const tm = new THREE.Mesh(tg, this.topMat(id));
         this.terrGroup.add(tm);
       }
@@ -384,13 +390,17 @@ export class World3D {
     }
   }
 
-  private topMats = new Map<number, THREE.Material>();
+  private topMats = new Map<string, THREE.Material>();
   private wallMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  /** land shows its owner's pattern: paw prints, sprinkles, snowflakes... */
   private topMat(id: number) {
-    let m = this.topMats.get(id);
+    const p = this.game?.players[id - 1];
+    const kind = p ? this.kindOf(p) : 'cat';
+    const key = `${id}:${kind}`;
+    let m = this.topMats.get(key);
     if (!m) {
-      m = new THREE.MeshBasicMaterial({ color: three(color(id)), side: THREE.DoubleSide });
-      this.topMats.set(id, m);
+      m = new THREE.MeshBasicMaterial({ map: patternTexture(kind, color(id)), side: THREE.DoubleSide });
+      this.topMats.set(key, m);
     }
     return m;
   }
