@@ -10,7 +10,11 @@
     "sim": "node tools/check.ts"
   },
   "devDependencies": {
+    "@types/three": "^0.187.0",
     "typescript": "^5.9.0",
     "vite": "^7.0.0"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
   }
 }
