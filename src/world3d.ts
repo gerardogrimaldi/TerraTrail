@@ -54,6 +54,8 @@ export class World3D {
   /** smooth path of each open trail, sampled from the real movement (x, z pairs) */
   private paths = new Map<number, number[]>();
   private caps = new Map<number, THREE.Mesh>();
+  private glitter = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.12, 0), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95 }), 200);
+  private glitterN = 0;
   private bodies = new Map<number, Body>();
   private foam!: THREE.Mesh;
   private sparkles!: THREE.InstancedMesh;
@@ -87,6 +89,9 @@ export class World3D {
     this.confetti.count = 0;
     this.confetti.frustumCulled = false;
     this.scene.add(this.confetti);
+    this.glitter.frustumCulled = false;
+    this.glitter.count = 0;
+    this.scene.add(this.glitter);
   }
 
   resize(w: number, h: number) {
@@ -502,21 +507,24 @@ export class World3D {
     const base = 0.04;
     const pos = new Float32Array(n * (SEG + 1) * 3);
     const nor = new Float32Array(n * (SEG + 1) * 3);
-    const col = new Float32Array(n * (SEG + 1) * 3);
+    const col = new Float32Array(n * (SEG + 1) * 4);
     // distance of each point from the head, to blend color and size where the trail leaves the character
     const fromHead = new Float32Array(n);
     for (let i = n - 2; i >= 0; i--) fromHead[i] = fromHead[i + 1] + Math.hypot(xs[i + 1] - xs[i], zs[i + 1] - zs[i]);
-    const cHead = three(color(p.id));
+    const cHead = new THREE.Color('#ffffff');
     const cTail = three(mix(color(p.id), [255, 255, 255], 0.38));
     const tmpC = new THREE.Color();
     for (let i = 0; i < n; i++) {
       const d = fromHead[i];
       // swells from thin under the body to full size over ~1.6 cells
-      const grow = Math.min(1, 0.45 + (d / 1.6) * 0.55);
+      const grow = Math.min(1, 0.8 + (d / 1.6) * 0.2);
       const g2 = grow * grow * (3 - 2 * grow);
       // full character color at the body, easing to the soft trail color over ~4 cells
-      const blend = Math.min(1, d / 4);
-      tmpC.copy(cHead).lerp(cTail, blend * blend * (3 - 2 * blend));
+      // right behind the character it's a soft white glow, fading into the trail color over ~5 cells
+      const blend = Math.min(1, d / 5);
+      const e = blend * blend * (3 - 2 * blend);
+      tmpC.copy(cHead).lerp(cTail, e);
+      const alpha = 0.12 + 0.88 * e;
       const a = Math.max(0, i - 1);
       const b = Math.min(n - 1, i + 1);
       let tx = xs[b] - xs[a];
@@ -532,7 +540,8 @@ export class World3D {
         pos[o] = xs[i] + sx * c * hw * g2;
         pos[o + 1] = base + sn * ht * g2;
         pos[o + 2] = zs[i] + sz * c * hw * g2;
-        col[o] = tmpC.r; col[o + 1] = tmpC.g; col[o + 2] = tmpC.b;
+        const q = (i * (SEG + 1) + k) * 4;
+        col[q] = tmpC.r; col[q + 1] = tmpC.g; col[q + 2] = tmpC.b; col[q + 3] = alpha;
         let nx = (sx * c) / hw, ny = sn / ht, nz = (sz * c) / hw;
         const nl = Math.hypot(nx, ny, nz) || 1;
         nx /= nl; ny /= nl; nz /= nl;
@@ -550,10 +559,10 @@ export class World3D {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
     geo.setIndex(idx);
     if (!this.trailMats.has(p.id)) {
-      this.trailMats.set(p.id, new THREE.MeshToonMaterial({ color: '#ffffff', vertexColors: true, gradientMap: ramp, side: THREE.DoubleSide }));
+      this.trailMats.set(p.id, new THREE.MeshToonMaterial({ color: '#ffffff', vertexColors: true, transparent: true, gradientMap: ramp, side: THREE.DoubleSide }));
     }
     const mat = this.trailMats.get(p.id)!;
     if (!mesh) {
@@ -566,6 +575,24 @@ export class World3D {
       mesh.geometry = geo;
     }
     mesh.visible = true;
+    // little sparkles twinkling in the glow right behind the character
+    for (let k = 0; k < 7 && this.glitterN < 200; k++) {
+      const seed = p.id * 31 + k * 7.7;
+      const life = (this.time * 1.3 + k / 7) % 1;
+      const d = life * 3.2;
+      // find the point d cells back from the head
+      let i = n - 1;
+      while (i > 0 && fromHead[i] < d) i--;
+      const t = this.tmp;
+      const side = Math.sin(seed * 12.9 + Math.floor(this.time * 1.3 + k / 7) * 3.1) * 0.45;
+      t.position.set(xs[i] + side * 0.8, base + ht + 0.1 + life * 0.5, zs[i] + Math.cos(seed * 7.3) * 0.3);
+      const sc = Math.sin(life * Math.PI);
+      t.scale.set(sc, sc * 1.6, sc);
+      t.rotation.set(0, this.time * 3 + k, 0);
+      t.updateMatrix();
+      this.glitter.setMatrixAt(this.glitterN++, t.matrix);
+    }
+
     // rounded start cap
     let cp = cap;
     if (!cp) {
@@ -671,6 +698,7 @@ export class World3D {
     this.camera.position.set(this.cam.x, Math.sin(tilt) * dist, this.cam.z + Math.cos(tilt) * dist);
     this.camera.lookAt(this.cam.x, 0, this.cam.z);
 
+    this.glitterN = 0;
     for (const p of g.players) {
       this.updateTrail(p);
       let b = this.bodies.get(p.id);
@@ -696,6 +724,8 @@ export class World3D {
     this.sparkles.instanceMatrix.needsUpdate = true;
     (this.foam.material as THREE.MeshBasicMaterial).opacity = 0.75 + Math.sin(this.time * 1.4) * 0.25;
 
+    this.glitter.count = this.glitterN;
+    this.glitter.instanceMatrix.needsUpdate = true;
     this.updateBits(dt);
     this.renderer.render(this.scene, this.camera);
   }

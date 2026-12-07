@@ -1,6 +1,6 @@
 import { Game, type GameEvent } from './core/game.ts';
 import { LEVELS, project } from './core/levels.ts';
-import { World3D, HEX } from './world3d.ts';
+import { World3D, HEX, dark } from './world3d.ts';
 import { KINDS, type Kind } from './characters.ts';
 
 // ---------- dom ----------
@@ -167,15 +167,19 @@ function drawOverlay(g: Game, dt: number) {
   fctx.textAlign = 'center';
   fctx.textBaseline = 'middle';
   fctx.lineJoin = 'round';
-  fctx.font = '800 12px system-ui, sans-serif';
+  fctx.font = '900 19px system-ui, sans-serif';
   for (const p of g.players) {
     if (!p.alive) continue;
-    const [x, y, ok] = world.toScreen(p.x, 4.2, p.y, vw, vh);
-    if (!ok || x < -50 || y < -50 || x > vw + 50 || y > vh + 50) continue;
-    fctx.lineWidth = 3.5;
-    fctx.strokeStyle = 'rgba(60,40,90,0.55)';
+    const [x, y, ok] = world.toScreen(p.x, 4.4, p.y, vw, vh);
+    if (!ok || x < -60 || y < -60 || x > vw + 60 || y > vh + 60) continue;
+    // chunky name: thick white outline, a soft drop shadow, filled with the player's deep color
+    const c = dark(p.id);
+    fctx.lineWidth = 7;
+    fctx.strokeStyle = 'rgba(60,40,90,0.25)';
+    fctx.strokeText(p.name, x, y + 2.5);
+    fctx.strokeStyle = '#ffffff';
     fctx.strokeText(p.name, x, y);
-    fctx.fillStyle = '#fff';
+    fctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
     fctx.fillText(p.name, x, y);
   }
   fctx.font = '900 22px system-ui, sans-serif';
