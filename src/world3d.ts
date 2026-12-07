@@ -1,7 +1,7 @@
 // 3D look: a raised island country, thick paper territory, chunky trails and bouncy blob friends.
 import * as THREE from 'three';
 import type { Game, Player } from './core/game.ts';
-import { buildModel, crown, KINDS, type Kind, type Model } from './characters.ts';
+import { buildModel, crown, KINDS, ramp, type Kind, type Model } from './characters.ts';
 
 export type RGB = [number, number, number];
 export const HEX = ['#4f9dff', '#ff8fa3', '#ffc24d', '#5fd68a', '#b28dff', '#ff9de2', '#4fcfe6', '#ffa25f', '#9ed46a', '#ff7a7a', '#d0a679', '#8c9eff', '#3fcfb0', '#f3cf4a'];
@@ -17,7 +17,6 @@ export const light = (id: number) => LIGHT[(id - 1) % LIGHT.length];
 const three = (c: RGB) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
 const TERR_TOP = 0.72;
-const TRAIL_TOP = 0.42;
 const SEA_Y = -0.7;
 
 interface Body {
@@ -51,7 +50,10 @@ export class World3D {
   private treeCells: number[] = [];
   private flowerCells: number[] = [];
   private trailMeshes = new Map<number, THREE.Mesh>();
-  private trailMats = new Map<number, THREE.Material[]>();
+  private trailMats = new Map<number, THREE.Material>();
+  /** smooth path of each open trail, sampled from the real movement (x, z pairs) */
+  private paths = new Map<number, number[]>();
+  private caps = new Map<number, THREE.Mesh>();
   private bodies = new Map<number, Body>();
   private foam!: THREE.Mesh;
   private sparkles!: THREE.InstancedMesh;
@@ -104,6 +106,8 @@ export class World3D {
     this.level.clear();
     this.trailMeshes.clear();
     this.trailShadows.clear();
+    this.paths.clear();
+    this.caps.clear();
     this.bodies.clear();
     this.bits = [];
     const { W, H, poly } = g;
@@ -453,50 +457,51 @@ export class World3D {
 
   private updateTrail(p: Player) {
     let mesh = this.trailMeshes.get(p.id);
-    const pts = p.pts;
     const sh = this.trailShadows.get(p.id);
-    if (!p.alive || pts.length < 2) {
+    const cap = this.caps.get(p.id);
+    let path = this.paths.get(p.id);
+    if (!p.alive || p.pts.length < 2) {
       if (mesh) mesh.visible = false;
       if (sh) sh.visible = false;
+      if (cap) cap.visible = false;
+      if (path) path.length = 0;
       return;
     }
-    if (!this.trailMats.has(p.id)) {
-      this.trailMats.set(p.id, [
-        new THREE.MeshBasicMaterial({ color: three(light(p.id)), side: THREE.DoubleSide }),
-        new THREE.MeshBasicMaterial({ color: three(mix(color(p.id), [70, 45, 95], 0.15)), side: THREE.DoubleSide }),
-      ]);
+    // record where the character really goes, densely, so curves stay curves
+    if (!path) this.paths.set(p.id, (path = []));
+    if (!path.length) path.push(p.pts[0], p.pts[1]);
+    const lx = path[path.length - 2], lz = path[path.length - 1];
+    if (Math.hypot(p.x - lx, p.y - lz) > 0.22) path.push(p.x, p.y);
+
+    let xs: number[] = [], zs: number[] = [];
+    for (let i = 0; i < path.length; i += 2) {
+      xs.push(path[i]);
+      zs.push(path[i + 1]);
     }
-    const xs: number[] = [];
-    const zs: number[] = [];
-    for (let i = 0; i < pts.length; i += 2) {
-      xs.push(pts[i]);
-      zs.push(pts[i + 1]);
-    }
-    {
-      const lx = xs[xs.length - 1], lz = zs[zs.length - 1];
-      const dl = Math.hypot(p.x - lx, p.y - lz);
-      const back = Math.min(dl, 0.25);
-      xs.push(p.x - ((p.x - lx) / (dl || 1)) * back);
-      zs.push(p.y - ((p.y - lz) / (dl || 1)) * back);
-    }
-    // round off the corners (two Chaikin passes), keeping both ends in place
-    let X = xs, Z = zs;
-    for (let pass = 0; pass < 2 && X.length > 2; pass++) {
-      const nx: number[] = [X[0]], nz: number[] = [Z[0]];
-      for (let i = 0; i < X.length - 1; i++) {
-        nx.push(X[i] * 0.75 + X[i + 1] * 0.25, X[i] * 0.25 + X[i + 1] * 0.75);
-        nz.push(Z[i] * 0.75 + Z[i + 1] * 0.25, Z[i] * 0.25 + Z[i + 1] * 0.75);
+    xs.push(p.x);
+    zs.push(p.y);
+    // one gentle smoothing pass, ends kept
+    if (xs.length > 3) {
+      const nx = [xs[0]], nz = [zs[0]];
+      for (let i = 1; i < xs.length - 1; i++) {
+        nx.push((xs[i - 1] + xs[i] * 2 + xs[i + 1]) / 4);
+        nz.push((zs[i - 1] + zs[i] * 2 + zs[i + 1]) / 4);
       }
-      nx.push(X[X.length - 1]);
-      nz.push(Z[Z.length - 1]);
-      X = nx;
-      Z = nz;
+      nx.push(xs[xs.length - 1]);
+      nz.push(zs[zs.length - 1]);
+      xs = nx;
+      zs = nz;
     }
-    xs.length = 0; zs.length = 0;
-    xs.push(...X); zs.push(...Z);
     const n = xs.length;
-    const pos = new Float32Array(n * 4 * 3);
-    const hw = 0.42;
+    if (n < 2) return;
+
+    // a soft, rounded tube: half-oval profile, cel shaded
+    const SEG = 10;
+    const hw = 0.42; // half width
+    const ht = 0.34; // height
+    const base = 0.04;
+    const pos = new Float32Array(n * (SEG + 1) * 3);
+    const nor = new Float32Array(n * (SEG + 1) * 3);
     for (let i = 0; i < n; i++) {
       const a = Math.max(0, i - 1);
       const b = Math.min(n - 1, i + 1);
@@ -505,12 +510,59 @@ export class World3D {
       const tl = Math.hypot(tx, tz) || 1;
       tx /= tl;
       tz /= tl;
-      const nx = -tz * hw;
-      const nz = tx * hw;
-      const o = i * 12;
-      pos.set([xs[i] + nx, TRAIL_TOP, zs[i] + nz, xs[i] - nx, TRAIL_TOP, zs[i] - nz, xs[i] + nx, 0.05, zs[i] + nz, xs[i] - nx, 0.05, zs[i] - nz], o);
+      const sx = -tz, sz = tx; // sideways
+      for (let k = 0; k <= SEG; k++) {
+        const th = (k / SEG) * Math.PI;
+        const c = Math.cos(th), sn = Math.sin(th);
+        const o = (i * (SEG + 1) + k) * 3;
+        pos[o] = xs[i] + sx * c * hw;
+        pos[o + 1] = base + sn * ht;
+        pos[o + 2] = zs[i] + sz * c * hw;
+        let nx = (sx * c) / hw, ny = sn / ht, nz = (sz * c) / hw;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nx /= nl; ny /= nl; nz /= nl;
+        nor[o] = nx; nor[o + 1] = ny; nor[o + 2] = nz;
+      }
     }
-    // flat soft shadow strip on the ground, a bit wider and offset like the sun
+    const idx: number[] = [];
+    for (let i = 0; i < n - 1; i++) {
+      for (let k = 0; k < SEG; k++) {
+        const a = i * (SEG + 1) + k;
+        const b = a + SEG + 1;
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setIndex(idx);
+    if (!this.trailMats.has(p.id)) {
+      const c = three(mix(color(p.id), [255, 255, 255], 0.3));
+      this.trailMats.set(p.id, new THREE.MeshToonMaterial({ color: c, gradientMap: ramp, side: THREE.DoubleSide }));
+    }
+    const mat = this.trailMats.get(p.id)!;
+    if (!mesh) {
+      mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      this.level.add(mesh);
+      this.trailMeshes.set(p.id, mesh);
+    } else {
+      mesh.geometry.dispose();
+      mesh.geometry = geo;
+    }
+    mesh.visible = true;
+    // rounded start cap
+    let cp = cap;
+    if (!cp) {
+      cp = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat);
+      cp.scale.set(hw, ht, hw);
+      this.level.add(cp);
+      this.caps.set(p.id, cp);
+    }
+    cp.position.set(xs[0], base, zs[0]);
+    cp.visible = true;
+
+    // soft shadow strip on the ground
     const spos = new Float32Array(n * 2 * 3);
     for (let i = 0; i < n; i++) {
       const a = Math.max(0, i - 1);
@@ -520,7 +572,7 @@ export class World3D {
       const tl = Math.hypot(tx, tz) || 1;
       tx /= tl;
       tz /= tl;
-      spos.set([xs[i] - tz * 0.65 + 0.2, 0.02, zs[i] + tx * 0.65 + 0.45, xs[i] + tz * 0.65 + 0.2, 0.02, zs[i] - tx * 0.65 + 0.45], i * 6);
+      spos.set([xs[i] - tz * 0.55 + 0.18, 0.02, zs[i] + tx * 0.55 + 0.35, xs[i] + tz * 0.55 + 0.18, 0.02, zs[i] - tx * 0.55 + 0.35], i * 6);
     }
     const sidx: number[] = [];
     for (let i = 0; i < n - 1; i++) sidx.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
@@ -529,8 +581,8 @@ export class World3D {
     sgeo.setIndex(sidx);
     let shm = sh;
     if (!shm) {
-      shm = new THREE.Mesh(sgeo, this.trailShadowMat);
       this.trailShadowMat.side = THREE.DoubleSide;
+      shm = new THREE.Mesh(sgeo, this.trailShadowMat);
       shm.frustumCulled = false;
       this.level.add(shm);
       this.trailShadows.set(p.id, shm);
@@ -539,29 +591,6 @@ export class World3D {
       shm.geometry = sgeo;
     }
     shm.visible = true;
-    const top: number[] = [];
-    const side: number[] = [];
-    for (let i = 0; i < n - 1; i++) {
-      const a = i * 4;
-      const b = (i + 1) * 4;
-      top.push(a, b, a + 1, a + 1, b, b + 1);
-      side.push(a, a + 2, b, b, a + 2, b + 2, a + 1, b + 1, a + 3, a + 3, b + 1, b + 3);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setIndex([...top, ...side]);
-    geo.addGroup(0, top.length, 0);
-    geo.addGroup(top.length, side.length, 1);
-    if (!mesh) {
-      mesh = new THREE.Mesh(geo, this.trailMats.get(p.id)!);
-      mesh.frustumCulled = false;
-      this.level.add(mesh);
-      this.trailMeshes.set(p.id, mesh);
-    } else {
-      mesh.geometry.dispose();
-      mesh.geometry = geo;
-    }
-    mesh.visible = true;
   }
 
   // ---------- effects ----------

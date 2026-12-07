@@ -25,7 +25,7 @@ export interface Model {
 }
 
 // 3-step toon ramp: soft shadow, mid, full light
-const ramp = (() => {
+export const ramp = (() => {
   const t = new THREE.DataTexture(new Uint8Array([150, 150, 150, 255, 215, 215, 215, 255, 255, 255, 255, 255]), 3, 1);
   t.minFilter = t.magFilter = THREE.NearestFilter;
   t.needsUpdate = true;
