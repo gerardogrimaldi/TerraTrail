@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { Game, Player } from './core/game.ts';
 import { buildModel, crown, KINDS, type Kind, type Model } from './characters.ts';
 import { patternTexture, TILE } from './patterns.ts';
+import { makeGroundTexture, makeWater } from './scenery.ts';
 
 export type RGB = [number, number, number];
 export const HEX = ['#4f9dff', '#ff8fa3', '#ffc24d', '#5fd68a', '#b28dff', '#ff9de2', '#4fcfe6', '#ffa25f', '#9ed46a', '#ff7a7a', '#d0a679', '#8c9eff', '#3fcfb0', '#f3cf4a'];
@@ -59,9 +60,7 @@ export class World3D {
   private glitter = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.12, 0), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95 }), 200);
   private glitterN = 0;
   private bodies = new Map<number, Body>();
-  private foam!: THREE.Mesh;
-  private sparkles!: THREE.InstancedMesh;
-  private sparkleSeeds: number[] = [];
+  private waterTime: { value: number } = { value: 0 };
   private confetti: THREE.InstancedMesh;
   private bits: Bit[] = [];
   private tmp = new THREE.Object3D();
@@ -97,11 +96,6 @@ export class World3D {
     this.scene.add(sun, sun.target);
     this.scene.add(this.level);
 
-    // the sea: a big soft plane
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshBasicMaterial({ color: '#6fd0ff' }));
-    sea.rotation.x = -Math.PI / 2;
-    sea.position.y = SEA_Y;
-    this.scene.add(sea);
 
     const cg = new THREE.BoxGeometry(0.28, 0.06, 0.18);
     this.confetti = new THREE.InstancedMesh(cg, new THREE.MeshLambertMaterial(), 500);
@@ -139,54 +133,20 @@ export class World3D {
     // island: the country extruded, with a soft bevel
     const shape = new THREE.Shape(poly.map(([x, y]) => new THREE.Vector2(x, y)));
     const geo = new THREE.ExtrudeGeometry(shape, { depth: 2.2, bevelEnabled: true, bevelThickness: 0.35, bevelSize: 0.45, bevelSegments: 3, curveSegments: 1 });
-    const check = document.createElement('canvas');
-    check.width = check.height = 64;
-    const cx = check.getContext('2d')!;
-    cx.fillStyle = '#fbf5e2';
-    cx.fillRect(0, 0, 64, 64);
-    cx.fillStyle = '#f3f5dc';
-    cx.fillRect(0, 0, 32, 32);
-    cx.fillRect(32, 32, 32, 32);
-    const checkTex = new THREE.CanvasTexture(check);
-    checkTex.wrapS = checkTex.wrapT = THREE.RepeatWrapping;
-    checkTex.repeat.set(0.25, 0.25);
-    checkTex.colorSpace = THREE.SRGBColorSpace;
-    const island = new THREE.Mesh(geo, [new THREE.MeshStandardMaterial({ map: checkTex, roughness: 0.9 }), new THREE.MeshStandardMaterial({ color: '#f6c98a', roughness: 0.8 })]);
+    const ground = makeGroundTexture(g);
+    const island = new THREE.Mesh(geo, [
+      new THREE.MeshStandardMaterial({ map: ground, emissiveMap: ground, emissive: '#ffffff', emissiveIntensity: 0.3, roughness: 0.95, envMapIntensity: 0.2 }),
+      new THREE.MeshStandardMaterial({ color: '#f3d59a', roughness: 0.8 }),
+    ]);
     island.receiveShadow = true;
     island.rotation.x = Math.PI / 2;
     island.position.y = -0.35;
     this.level.add(island);
 
-    // foam ring along the coast
-    const fc = document.createElement('canvas');
-    const FR = 3;
-    fc.width = W * FR;
-    fc.height = H * FR;
-    const fx = fc.getContext('2d')!;
-    fx.scale(FR, FR);
-    fx.lineJoin = 'round';
-    fx.beginPath();
-    poly.forEach(([x, y], i) => (i ? fx.lineTo(x, y) : fx.moveTo(x, y)));
-    fx.closePath();
-    fx.strokeStyle = 'rgba(255,255,255,0.35)';
-    fx.lineWidth = 5;
-    fx.stroke();
-    fx.strokeStyle = 'rgba(255,255,255,0.8)';
-    fx.lineWidth = 2.2;
-    fx.stroke();
-    const foamTex = new THREE.CanvasTexture(fc);
-    this.foam = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, depthWrite: false }));
-    this.foam.rotation.x = -Math.PI / 2;
-    this.foam.position.set(W / 2, SEA_Y + 0.02, H / 2);
-    this.level.add(this.foam);
-
-    // sea sparkles
-    const sg = new THREE.OctahedronGeometry(0.25, 0);
-    this.sparkles = new THREE.InstancedMesh(sg, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.8 }), 160);
-    this.sparkleSeeds = [];
-    for (let i = 0; i < 160; i++) this.sparkleSeeds.push(Math.random() * 1000);
-    this.sparkles.frustumCulled = false;
-    this.level.add(this.sparkles);
+    // stylized sea that knows where the coast is (depth color, waves, foam)
+    const water = makeWater(g, SEA_Y);
+    this.waterTime = water.uniforms.uTime;
+    this.level.add(water.mesh);
 
     // territory: real 3D slabs rebuilt from smooth outlines (see buildTerritory)
     this.terr = document.createElement('canvas');
@@ -360,10 +320,9 @@ export class World3D {
       const yBot = 0.03;
       const BEV = 0.2; // bevel radius
       const ARC = 5; // steps around the curve
-      const ct = three(mix(color(id), [70, 45, 95], 0.12));
-      const cb = three(mix(color(id), [70, 45, 95], 0.3));
-      const cr = three(mix(color(id), [255, 255, 255], 0.28)); // rim highlight, where it meets the top
-      const cm = three(color(id));
+      const ct = three(mix(color(id), [255, 255, 255], 0.22));
+      const cb = three(mix(color(id), [70, 45, 95], 0.05));
+      const cr = three(mix(color(id), [255, 255, 255], 0.65)); // bright rim highlight, where it meets the top
       // inward direction at a contour point: the field's gradient (points toward the inside)
       const fat = (ii: number, jj: number) => f[Math.max(0, Math.min(GH - 1, jj)) * GW + Math.max(0, Math.min(GW - 1, ii))];
       const gradAt = (x: number, z: number): [number, number] => {
@@ -422,7 +381,8 @@ export class World3D {
                 const th = (q / ARC) * (Math.PI / 2);
                 const inn = BEV * (1 - Math.cos(th)) - BEV;
                 const y = yTop - BEV + BEV * Math.sin(th);
-                const c = (q < 2 ? ct.clone().lerp(cm, q / 2) : cm.clone().lerp(cr, (q - 2) / (ARC - 2)));
+                const c = ct.clone().lerp(cr, Math.pow(q / ARC, 1.3));
+                if (q === ARC - 1) c.lerp(new THREE.Color('#ffffff'), 0.35); // glossy highlight just under the top
                 rows.push([x + gx * inn, y, z + gz * inn, -gx * Math.cos(th), Math.sin(th), -gz * Math.cos(th), c.r, c.g, c.b]);
               }
               return rows;
@@ -463,7 +423,8 @@ export class World3D {
   }
 
   private topMats = new Map<string, THREE.Material>();
-  private wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, envMapIntensity: 0.35, emissive: '#ffffff', emissiveIntensity: 0.08, side: THREE.DoubleSide });
+  // candy edge: its own bright colors (lit look painted in), so it never turns grey or dark
+  private wallMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
   /** land shows its owner's pattern: paw prints, sprinkles, snowflakes... */
   private topMat(id: number) {
     const p = this.game?.players[id - 1];
@@ -796,20 +757,7 @@ export class World3D {
       this.updateBody(p, b, dt);
     }
 
-    // sparkles twinkle around the camera
-    const t = this.tmp;
-    this.sparkleSeeds.forEach((s, i) => {
-      const x = this.cam.x + ((s * 7.13) % 90) - 45;
-      const z = this.cam.z + ((s * 3.71) % 90) - 45;
-      const tw = Math.max(0, Math.sin(this.time * 1.6 + s));
-      t.position.set(x, SEA_Y + 0.05, z);
-      t.rotation.set(0, this.time + s, 0);
-      t.scale.set(tw, 0.15, tw * 0.5);
-      t.updateMatrix();
-      this.sparkles.setMatrixAt(i, t.matrix);
-    });
-    this.sparkles.instanceMatrix.needsUpdate = true;
-    (this.foam.material as THREE.MeshBasicMaterial).opacity = 0.75 + Math.sin(this.time * 1.4) * 0.25;
+    this.waterTime.value = this.time;
 
     this.glitter.count = this.glitterN;
     this.glitter.instanceMatrix.needsUpdate = true;

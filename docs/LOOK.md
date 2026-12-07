@@ -39,6 +39,12 @@ The owner wants this level of 3D quality. How it is made (from its JS bundle):
 3. Rounded/beveled edges: DONE for conquered land (2026-12-07): top edge curves down with a 0.2 bevel, contour pulled in along the field gradient, rim lighter than the land color (dark rim looked like an outline). Then (owner: "bad, unpolished and dark"): pulling the top in caused torn spikes, so the bevel now grows outward from the outline; sides use the land color slightly deeper (no muddy plum); land top is matte (roughness 0.9, low env reflection) so it doesn't look dusty. Characters still to do.
 4. Optional, only if the phone keeps up: light ambient occlusion or bloom on the glow.
 
+## Round 2 feedback (2026-12-07): "water is awful, terrain is bad, land border should be brighter and fancier, not darker"
+
+- Water: custom shader in src/scenery.ts. Coast distance field (padded grid) drives depth color (lagoon turquoise to deep blue), waves rolling toward the shore, white foam at the coast, fine caustic shimmer, small round twinkling glints. Big caustics and square sparkles looked bad.
+- Ground: painted meadow texture per level (soft green patches, grass strokes, sandy beach along the coast). The checkerboard is gone.
+- Land border: **never let the edge pick up environment reflections** (clear coat and PBR made it a black or grey metal rim). The edge is MeshBasic with painted colors: lighter land color at the base, near-white glossy rim at the top.
+
 ## Things to keep
 
 - Smooth territory outlines, character land patterns, glowing trail fade, sparkles, buddy picker, big outlined names.
