@@ -262,15 +262,25 @@ export class Game {
     const n = Math.max(1, Math.ceil(dist / STEP));
     const sx = (Math.cos(p.ang) * dist) / n;
     const sy = (Math.sin(p.ang) * dist) / n;
+    const step = dist / n;
     for (let i = 0; i < n; i++) {
-      p.x += sx;
-      p.y += sy;
+      // the coast is a wall: if the next step would leave the land, run along the shore instead
+      let mx = sx;
+      let my = sy;
+      if (!this.land(p.x + mx, p.y + my)) {
+        const slideX = Math.sign(sx) * Math.max(Math.abs(sx), step * 0.7);
+        const slideY = Math.sign(sy) * Math.max(Math.abs(sy), step * 0.7);
+        // prefer the direction you're mostly heading
+        const tryX = Math.abs(sx) >= Math.abs(sy);
+        if (tryX && sx && this.land(p.x + slideX, p.y)) { mx = slideX; my = 0; }
+        else if (sy && this.land(p.x, p.y + slideY)) { mx = 0; my = slideY; }
+        else if (!tryX && sx && this.land(p.x + slideX, p.y)) { mx = slideX; my = 0; }
+        else break; // pushing straight into the shore: just wait there
+      }
+      p.x += mx;
+      p.y += my;
       const cx = Math.floor(p.x);
       const cy = Math.floor(p.y);
-      if (cx < 0 || cy < 0 || cx >= this.W || cy >= this.H) {
-        this.kill(p, 0, 'border');
-        return;
-      }
       const c = cy * this.W + cx;
       if (c !== p.cell) {
         p.cell = c;
@@ -278,6 +288,13 @@ export class Game {
         if (!p.alive) return;
       }
     }
+  }
+
+  /** is (x, y) on the country? */
+  private land(x: number, y: number): boolean {
+    const cx = Math.floor(x);
+    const cy = Math.floor(y);
+    return cx >= 0 && cy >= 0 && cx < this.W && cy < this.H && this.inside[cy * this.W + cx] === 1;
   }
 
   private recent(p: Player, c: number): boolean {
