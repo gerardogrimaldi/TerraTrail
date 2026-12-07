@@ -502,7 +502,21 @@ export class World3D {
     const base = 0.04;
     const pos = new Float32Array(n * (SEG + 1) * 3);
     const nor = new Float32Array(n * (SEG + 1) * 3);
+    const col = new Float32Array(n * (SEG + 1) * 3);
+    // distance of each point from the head, to blend color and size where the trail leaves the character
+    const fromHead = new Float32Array(n);
+    for (let i = n - 2; i >= 0; i--) fromHead[i] = fromHead[i + 1] + Math.hypot(xs[i + 1] - xs[i], zs[i + 1] - zs[i]);
+    const cHead = three(color(p.id));
+    const cTail = three(mix(color(p.id), [255, 255, 255], 0.38));
+    const tmpC = new THREE.Color();
     for (let i = 0; i < n; i++) {
+      const d = fromHead[i];
+      // swells from thin under the body to full size over ~1.6 cells
+      const grow = Math.min(1, 0.45 + (d / 1.6) * 0.55);
+      const g2 = grow * grow * (3 - 2 * grow);
+      // full character color at the body, easing to the soft trail color over ~4 cells
+      const blend = Math.min(1, d / 4);
+      tmpC.copy(cHead).lerp(cTail, blend * blend * (3 - 2 * blend));
       const a = Math.max(0, i - 1);
       const b = Math.min(n - 1, i + 1);
       let tx = xs[b] - xs[a];
@@ -515,9 +529,10 @@ export class World3D {
         const th = (k / SEG) * Math.PI;
         const c = Math.cos(th), sn = Math.sin(th);
         const o = (i * (SEG + 1) + k) * 3;
-        pos[o] = xs[i] + sx * c * hw;
-        pos[o + 1] = base + sn * ht;
-        pos[o + 2] = zs[i] + sz * c * hw;
+        pos[o] = xs[i] + sx * c * hw * g2;
+        pos[o + 1] = base + sn * ht * g2;
+        pos[o + 2] = zs[i] + sz * c * hw * g2;
+        col[o] = tmpC.r; col[o + 1] = tmpC.g; col[o + 2] = tmpC.b;
         let nx = (sx * c) / hw, ny = sn / ht, nz = (sz * c) / hw;
         const nl = Math.hypot(nx, ny, nz) || 1;
         nx /= nl; ny /= nl; nz /= nl;
@@ -535,10 +550,10 @@ export class World3D {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setIndex(idx);
     if (!this.trailMats.has(p.id)) {
-      const c = three(mix(color(p.id), [255, 255, 255], 0.3));
-      this.trailMats.set(p.id, new THREE.MeshToonMaterial({ color: c, gradientMap: ramp, side: THREE.DoubleSide }));
+      this.trailMats.set(p.id, new THREE.MeshToonMaterial({ color: '#ffffff', vertexColors: true, gradientMap: ramp, side: THREE.DoubleSide }));
     }
     const mat = this.trailMats.get(p.id)!;
     if (!mesh) {
@@ -554,7 +569,7 @@ export class World3D {
     // rounded start cap
     let cp = cap;
     if (!cp) {
-      cp = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat);
+      cp = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshToonMaterial({ color: cTail, gradientMap: ramp }));
       cp.scale.set(hw, ht, hw);
       this.level.add(cp);
       this.caps.set(p.id, cp);
