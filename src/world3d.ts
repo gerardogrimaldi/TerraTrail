@@ -350,25 +350,44 @@ export class World3D {
           f[j * GW + i] = acc / ws;
         }
       }
-      // marching squares
+      // marching squares; contour points are pulled in a little at the top so the edge can curve down (bevel)
       const top: number[] = [];
       const uv: number[] = [];
       const wall: number[] = [];
+      const wallNor: number[] = [];
       const wallCol: number[] = [];
       const yTop = TERR_TOP + id * 0.004;
       const yBot = 0.03;
+      const BEV = 0.2; // bevel radius
+      const ARC = 5; // steps around the curve
       const ct = three(dark(id));
       const cb = three(mix(dark(id), [70, 45, 95], 0.35));
-      const cTop = [ct.r, ct.g, ct.b];
-      const cBot = [cb.r, cb.g, cb.b];
+      const cr = three(mix(color(id), [255, 255, 255], 0.28)); // rim highlight, where it meets the top
+      const cm = three(color(id));
+      // inward direction at a contour point: the field's gradient (points toward the inside)
+      const fat = (ii: number, jj: number) => f[Math.max(0, Math.min(GH - 1, jj)) * GW + Math.max(0, Math.min(GW - 1, ii))];
+      const gradAt = (x: number, z: number): [number, number] => {
+        const u = (x - X0) * S, w = (z - Y0) * S;
+        const i0 = Math.floor(u), j0 = Math.floor(w);
+        const fu = u - i0, fw = w - j0;
+        let gx = 0, gz = 0;
+        for (const [di, dj, wt] of [[0, 0, (1 - fu) * (1 - fw)], [1, 0, fu * (1 - fw)], [0, 1, (1 - fu) * fw], [1, 1, fu * fw]] as const) {
+          const ii = i0 + di, jj = j0 + dj;
+          gx += wt * (fat(ii + 1, jj) - fat(ii - 1, jj));
+          gz += wt * (fat(ii, jj + 1) - fat(ii, jj - 1));
+        }
+        const l = Math.hypot(gx, gz) || 1;
+        return [gx / l, gz / l];
+      };
       const px: number[] = [], pz: number[] = [], edge: boolean[] = [];
+      const tx: number[] = [], tz: number[] = [];
       for (let j = 0; j < GH - 1; j++) {
         for (let i = 0; i < GW - 1; i++) {
           const v = [f[j * GW + i], f[j * GW + i + 1], f[(j + 1) * GW + i + 1], f[(j + 1) * GW + i]];
           const ins = v.map((q) => q >= 0.5);
           if (!ins[0] && !ins[1] && !ins[2] && !ins[3]) continue;
           const cx = [i, i + 1, i + 1, i], cz = [j, j, j + 1, j + 1];
-          px.length = pz.length = edge.length = 0;
+          px.length = pz.length = edge.length = tx.length = tz.length = 0;
           for (let k = 0; k < 4; k++) {
             const k2 = (k + 1) % 4;
             if (ins[k]) {
@@ -382,16 +401,45 @@ export class World3D {
             }
           }
           const m = px.length;
+          for (let k = 0; k < m; k++) {
+            if (edge[k]) {
+              const [gx, gz] = gradAt(px[k], pz[k]);
+              tx.push(px[k] + gx * BEV);
+              tz.push(pz[k] + gz * BEV);
+            } else {
+              tx.push(px[k]);
+              tz.push(pz[k]);
+            }
+          }
           for (let k = 1; k < m - 1; k++) {
-            top.push(px[0], yTop, pz[0], px[k], yTop, pz[k], px[k + 1], yTop, pz[k + 1]);
-            uv.push(px[0] / TILE, -pz[0] / TILE, px[k] / TILE, -pz[k] / TILE, px[k + 1] / TILE, -pz[k + 1] / TILE);
+            top.push(tx[0], yTop, tz[0], tx[k], yTop, tz[k], tx[k + 1], yTop, tz[k + 1]);
+            uv.push(tx[0] / TILE, -tz[0] / TILE, tx[k] / TILE, -tz[k] / TILE, tx[k + 1] / TILE, -tz[k + 1] / TILE);
           }
           for (let k = 0; k < m; k++) {
             const k2 = (k + 1) % m;
             if (!edge[k] || !edge[k2]) continue;
-            const ax = px[k], az = pz[k], bx = px[k2], bz = pz[k2];
-            wall.push(ax, yTop, az, bx, yTop, bz, ax, yBot, az, bx, yTop, bz, bx, yBot, bz, ax, yBot, az);
-            wallCol.push(...cTop, ...cTop, ...cBot, ...cTop, ...cBot, ...cBot);
+            // profile for both ends: straight wall, then a quarter circle curving in to the top
+            const prof = (x: number, z: number) => {
+              const [gx, gz] = gradAt(x, z);
+              const rows: number[][] = [[x, yBot, z, -gx, 0, -gz, cb.r, cb.g, cb.b]];
+              for (let q = 0; q <= ARC; q++) {
+                const th = (q / ARC) * (Math.PI / 2);
+                const inn = BEV * (1 - Math.cos(th));
+                const y = yTop - BEV + BEV * Math.sin(th);
+                const c = (q < 2 ? ct.clone().lerp(cm, q / 2) : cm.clone().lerp(cr, (q - 2) / (ARC - 2)));
+                rows.push([x + gx * inn, y, z + gz * inn, -gx * Math.cos(th), Math.sin(th), -gz * Math.cos(th), c.r, c.g, c.b]);
+              }
+              return rows;
+            };
+            const A = prof(px[k], pz[k]);
+            const B = prof(px[k2], pz[k2]);
+            for (let r = 0; r < A.length - 1; r++) {
+              for (const vtx of [A[r], B[r], A[r + 1], B[r], B[r + 1], A[r + 1]]) {
+                wall.push(vtx[0], vtx[1], vtx[2]);
+                wallNor.push(vtx[3], vtx[4], vtx[5]);
+                wallCol.push(vtx[6], vtx[7], vtx[8]);
+              }
+            }
           }
         }
       }
@@ -408,8 +456,8 @@ export class World3D {
       if (wall.length) {
         const wg = new THREE.BufferGeometry();
         wg.setAttribute('position', new THREE.Float32BufferAttribute(wall, 3));
+        wg.setAttribute('normal', new THREE.Float32BufferAttribute(wallNor, 3));
         wg.setAttribute('color', new THREE.Float32BufferAttribute(wallCol, 3));
-        wg.computeVertexNormals();
         const wm = new THREE.Mesh(wg, this.wallMat);
         wm.castShadow = true;
         wm.receiveShadow = true;
