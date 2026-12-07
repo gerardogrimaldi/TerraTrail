@@ -1,6 +1,7 @@
 import { Game, type GameEvent } from './core/game.ts';
 import { LEVELS, project } from './core/levels.ts';
 import { World3D, HEX } from './world3d.ts';
+import { KINDS, type Kind } from './characters.ts';
 
 // ---------- dom ----------
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -33,6 +34,8 @@ resize();
 // ---------- saved progress ----------
 const SAVE = 'terratrail.best';
 const best: Record<string, number> = JSON.parse(localStorage.getItem(SAVE) || '{}');
+const KIND_SAVE = 'terratrail.buddy';
+world.myKind = (localStorage.getItem(KIND_SAVE) as Kind) || 'cat';
 
 // ---------- game state ----------
 let game: Game | null = null;
@@ -106,7 +109,7 @@ cv.addEventListener('pointercancel', lift);
 
 /** the camera looks north at a tilt, so screen up is a bit shorter than screen sideways */
 function screenAngle(dx: number, dy: number) {
-  return Math.atan2(dy / Math.sin(0.95), dx);
+  return Math.atan2(dy / Math.sin(1.0), dx);
 }
 
 const keys = new Set<string>();
@@ -167,7 +170,7 @@ function drawOverlay(g: Game, dt: number) {
   fctx.font = '800 12px system-ui, sans-serif';
   for (const p of g.players) {
     if (!p.alive) continue;
-    const [x, y, ok] = world.toScreen(p.x, 3.1, p.y, vw, vh);
+    const [x, y, ok] = world.toScreen(p.x, 4.2, p.y, vw, vh);
     if (!ok || x < -50 || y < -50 || x > vw + 50 || y > vh + 50) continue;
     fctx.lineWidth = 3.5;
     fctx.strokeStyle = 'rgba(60,40,90,0.55)';
@@ -230,6 +233,20 @@ function showMenu() {
   result.hidden = true;
   menu.hidden = false;
   fctx.clearRect(0, 0, fx.width, fx.height);
+  const pick = $('buddies');
+  pick.innerHTML = '';
+  for (const k of KINDS) {
+    const b = document.createElement('button');
+    b.className = 'buddy' + (k.id === world.myKind ? ' on' : '');
+    b.innerHTML = `<span>${k.icon}</span><small>${k.name}</small>`;
+    b.onclick = () => {
+      world.myKind = k.id;
+      localStorage.setItem(KIND_SAVE, k.id);
+      pick.querySelectorAll('.buddy').forEach((e) => e.classList.remove('on'));
+      b.classList.add('on');
+    };
+    pick.appendChild(b);
+  }
   const box = $('levels');
   box.innerHTML = '';
   LEVELS.forEach((lv, i) => {
@@ -326,5 +343,13 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 const startAt = Number(new URLSearchParams(location.search).get('level'));
-if (startAt >= 1 && startAt <= LEVELS.length) startLevel(startAt - 1);
+if (new URLSearchParams(location.search).has('sheet')) {
+  menu.hidden = true;
+  world.showcase();
+  const spin = () => {
+    world.renderShowcase();
+    requestAnimationFrame(spin);
+  };
+  spin();
+} else if (startAt >= 1 && startAt <= LEVELS.length) startLevel(startAt - 1);
 else showMenu();

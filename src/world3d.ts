@@ -1,6 +1,7 @@
 // 3D look: a raised island country, thick paper territory, chunky trails and bouncy blob friends.
 import * as THREE from 'three';
 import type { Game, Player } from './core/game.ts';
+import { buildModel, crown, KINDS, type Kind, type Model } from './characters.ts';
 
 export type RGB = [number, number, number];
 export const HEX = ['#4f9dff', '#ff8fa3', '#ffc24d', '#5fd68a', '#b28dff', '#ff9de2', '#4fcfe6', '#ffa25f', '#9ed46a', '#ff7a7a', '#d0a679', '#8c9eff', '#3fcfb0', '#f3cf4a'];
@@ -16,25 +17,24 @@ export const light = (id: number) => LIGHT[(id - 1) % LIGHT.length];
 const three = (c: RGB) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
 const TERR_TOP = 0.72;
-const TRAIL_TOP = 0.82;
+const TRAIL_TOP = 0.42;
 const SEA_Y = -0.7;
 
 interface Body {
-  g: THREE.Group;
-  inner: THREE.Group;
-  feet: THREE.Mesh[];
+  m: Model;
+  crown: THREE.Group | null;
   shadow: THREE.Mesh;
-  pupils: THREE.Mesh[];
   phase: number;
   lastAng: number;
   lean: number;
+  kind: Kind;
 }
 
 interface Bit { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; rx: number; ry: number; c: THREE.Color }
 
 export class World3D {
   readonly renderer: THREE.WebGLRenderer;
-  readonly camera = new THREE.PerspectiveCamera(42, 1, 0.5, 600);
+  readonly camera = new THREE.PerspectiveCamera(38, 1, 0.5, 600);
   private scene = new THREE.Scene();
   private level = new THREE.Group();
   private game: Game | null = null;
@@ -66,16 +66,16 @@ export class World3D {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.scene.background = new THREE.Color('#8fd6f2');
-    this.scene.fog = new THREE.Fog('#8fd6f2', 160, 400);
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#9fc3e6', 1.6));
-    const sun = new THREE.DirectionalLight('#fff4e0', 1.5);
+    this.scene.background = new THREE.Color('#6fd0ff');
+    this.scene.fog = new THREE.Fog('#6fd0ff', 160, 400);
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#ffe6f0', 1.9));
+    const sun = new THREE.DirectionalLight('#fff6e8', 1.6);
     sun.position.set(-30, 60, -20);
     this.scene.add(sun);
     this.scene.add(this.level);
 
     // the sea: a big soft plane
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshBasicMaterial({ color: '#8fd6f2' }));
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshBasicMaterial({ color: '#6fd0ff' }));
     sea.rotation.x = -Math.PI / 2;
     sea.position.y = SEA_Y;
     this.scene.add(sea);
@@ -114,16 +114,16 @@ export class World3D {
     const check = document.createElement('canvas');
     check.width = check.height = 64;
     const cx = check.getContext('2d')!;
-    cx.fillStyle = '#f4f7e4';
+    cx.fillStyle = '#fbf7e6';
     cx.fillRect(0, 0, 64, 64);
-    cx.fillStyle = '#ebf1d6';
+    cx.fillStyle = '#f2f6dc';
     cx.fillRect(0, 0, 32, 32);
     cx.fillRect(32, 32, 32, 32);
     const checkTex = new THREE.CanvasTexture(check);
     checkTex.wrapS = checkTex.wrapT = THREE.RepeatWrapping;
     checkTex.repeat.set(0.25, 0.25);
     checkTex.colorSpace = THREE.SRGBColorSpace;
-    const island = new THREE.Mesh(geo, [new THREE.MeshLambertMaterial({ map: checkTex }), new THREE.MeshLambertMaterial({ color: '#f0cf9c' })]);
+    const island = new THREE.Mesh(geo, [new THREE.MeshBasicMaterial({ map: checkTex }), new THREE.MeshLambertMaterial({ color: '#f6c98a' })]);
     island.rotation.x = Math.PI / 2;
     island.position.y = -0.35;
     this.level.add(island);
@@ -388,170 +388,65 @@ export class World3D {
 
   // ---------- characters ----------
 
+  /** which character each player is: yours from the picker, rivals get the rest */
+  kindOf(p: Player): Kind {
+    if (p.human) return this.myKind;
+    const others = KINDS.map((k) => k.id).filter((k) => k !== this.myKind);
+    return others[(p.id - 2 + this.kindShift) % others.length];
+  }
+  myKind: Kind = 'cat';
+  private kindShift = 0;
+
   private makeBody(p: Player): Body {
-    const g = new THREE.Group();
-    const inner = new THREE.Group();
-    g.add(inner);
-    const col = three(color(p.id));
-    const toon = (c: THREE.Color | string) => new THREE.MeshLambertMaterial({ color: c });
-    const body = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 20), new THREE.MeshStandardMaterial({ color: col, roughness: 0.45, metalness: 0 }));
-    body.scale.set(1, 0.9, 1);
-    body.position.y = 0.95;
-    inner.add(body);
-    // tummy patch
-    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.62, 18, 12), toon(three(light(p.id))));
-    belly.scale.set(0.5, 0.75, 0.85);
-    belly.position.set(0.62, 0.72, 0);
-    inner.add(belly);
-    // eyes
-    const white = toon('#ffffff');
-    const black = new THREE.MeshBasicMaterial({ color: '#2b2140' });
-    const pupils: THREE.Mesh[] = [];
-    for (const s of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.27, 14, 10), white);
-      eye.position.set(0.74, 1.18, 0.33 * s);
-      eye.scale.set(0.6, 1.15, 1);
-      inner.add(eye);
-      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 8), black);
-      pupil.position.set(0.86, 1.15, 0.33 * s);
-      pupil.scale.set(0.6, 1.2, 1);
-      inner.add(pupil);
-      pupils.push(pupil);
-      const shine = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
-      shine.position.set(0.95, 1.24, 0.33 * s + 0.05);
-      inner.add(shine);
-      const blush = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 6), new THREE.MeshBasicMaterial({ color: '#ff8fb0', transparent: true, opacity: 0.75 }));
-      blush.scale.set(0.3, 0.6, 1);
-      blush.position.set(0.82, 0.9, 0.6 * s);
-      inner.add(blush);
+    const kind = this.kindOf(p);
+    const m = buildModel(kind, three(color(p.id)), three(light(p.id)), three(dark(p.id)));
+    m.root.scale.setScalar(1.0);
+    this.level.add(m.root);
+    let cr: THREE.Group | null = null;
+    if (p.human) {
+      cr = crown();
+      m.root.add(cr);
     }
-    // smile
-    const smile = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.035, 6, 14, Math.PI), black);
-    smile.position.set(0.93, 0.93, 0);
-    smile.rotation.set(0, Math.PI / 2, Math.PI);
-    inner.add(smile);
-    // feet
-    const feet: THREE.Mesh[] = [];
-    for (const s of [-1, 1]) {
-      const f = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 8), toon(three(dark(p.id))));
-      f.scale.set(1.3, 0.6, 1);
-      f.position.set(0.15, 0.12, 0.42 * s);
-      g.add(f);
-      feet.push(f);
-    }
-    this.accessory(p, inner);
-    const shadow = new THREE.Mesh(new THREE.CircleGeometry(1.05, 24), new THREE.MeshBasicMaterial({ color: '#3a2f5a', transparent: true, opacity: 0.18, depthWrite: false }));
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(1.0, 24), new THREE.MeshBasicMaterial({ color: '#3a2f5a', transparent: true, opacity: 0.22, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2;
     this.level.add(shadow);
-    g.scale.setScalar(0.95);
-    this.level.add(g);
-    return { g, inner, feet, shadow, pupils, phase: Math.random() * 6, lastAng: p.ang, lean: 0 };
-  }
-
-  /** every friend wears something different; you get a crown */
-  private accessory(p: Player, inner: THREE.Group) {
-    const m = (c: string) => new THREE.MeshLambertMaterial({ color: c });
-    const kind = p.human ? -1 : (p.id - 2) % 6;
-    if (kind === -1) {
-      const gold = m('#ffd34d');
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.22, 16, 1, true), gold);
-      band.material.side = THREE.DoubleSide;
-      band.position.y = 1.86;
-      inner.add(band);
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.26, 6), gold);
-        spike.position.set(Math.cos(a) * 0.42, 2.07, Math.sin(a) * 0.42);
-        inner.add(spike);
-        const gem = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), m(i % 2 ? '#ff6f91' : '#6fc3ff'));
-        gem.position.set(Math.cos(a) * 0.45, 1.86, Math.sin(a) * 0.45);
-        inner.add(gem);
-      }
-    } else if (kind === 0) {
-      // leaf sprout
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.35, 5), m('#5aa86a'));
-      stem.position.y = 1.95;
-      inner.add(stem);
-      for (const s of [-1, 1]) {
-        const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 6), m('#7fd67a'));
-        leaf.scale.set(1, 0.3, 0.5);
-        leaf.position.set(0.12 * s, 2.13, 0);
-        leaf.rotation.z = -0.5 * s;
-        inner.add(leaf);
-      }
-    } else if (kind === 1) {
-      // bow
-      for (const s of [-1, 1]) {
-        const loop = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.36, 10), m('#ff6f91'));
-        loop.rotation.x = (Math.PI / 2) * s;
-        loop.position.set(-0.1, 1.82, 0.2 * s);
-        inner.add(loop);
-      }
-      const knot = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), m('#ff4f7b'));
-      knot.position.set(-0.1, 1.82, 0);
-      inner.add(knot);
-    } else if (kind === 2) {
-      // party hat
-      const hat = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.7, 14), m('#8fd3ff'));
-      hat.position.y = 2.05;
-      hat.rotation.z = 0.2;
-      inner.add(hat);
-      const pom = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), m('#fff27a'));
-      pom.position.set(-0.07, 2.42, 0);
-      inner.add(pom);
-    } else if (kind === 3) {
-      // cat ears
-      for (const s of [-1, 1]) {
-        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.38, 4), m('#' + three(dark(p.id)).getHexString()));
-        ear.position.set(-0.05, 1.82, 0.45 * s);
-        ear.rotation.x = 0.35 * s;
-        inner.add(ear);
-      }
-    } else if (kind === 4) {
-      // antenna
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 5), m('#6b5b8a'));
-      rod.position.y = 2.05;
-      inner.add(rod);
-      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), m('#ffdd55'));
-      ball.position.y = 2.35;
-      inner.add(ball);
-    } else {
-      // headphones
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.06, 6, 20, Math.PI), m('#5b4a7a'));
-      band.position.y = 1.15;
-      band.rotation.y = Math.PI / 2;
-      inner.add(band);
-      for (const s of [-1, 1]) {
-        const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.14, 12), m('#ff9de2'));
-        cup.rotation.x = Math.PI / 2;
-        cup.position.set(0, 1.15, 0.86 * s);
-        inner.add(cup);
-      }
-    }
+    return { m, crown: cr, shadow, phase: Math.random() * 6, lastAng: p.ang, lean: 0, kind };
   }
 
   private updateBody(p: Player, b: Body, dt: number) {
-    b.g.visible = p.alive;
+    if (b.kind !== this.kindOf(p)) {
+      // a respawned rival may be someone new
+      this.level.remove(b.m.root, b.shadow);
+      Object.assign(b, this.makeBody(p));
+    }
+    b.m.root.visible = p.alive;
     b.shadow.visible = p.alive;
     if (!p.alive) return;
-    const ground = 0.6;
+    // stand on top of everything: land, territory and trails
+    const ground = 0.78;
     b.phase += dt * 13;
     const hop = Math.abs(Math.sin(b.phase));
-    // lean into turns
     let turn = p.ang - b.lastAng;
     turn = Math.atan2(Math.sin(turn), Math.cos(turn));
     b.lastAng = p.ang;
-    b.lean += (Math.max(-0.4, Math.min(0.4, turn / Math.max(dt, 1e-3) * 0.06)) - b.lean) * Math.min(1, dt * 8);
-    b.g.position.set(p.x, ground, p.y);
-    b.g.rotation.set(0, -p.ang, 0);
-    b.inner.position.y = hop * 0.28;
-    b.inner.rotation.set(-b.lean, 0, -0.12);
-    const squash = 1 + (hop < 0.25 ? (0.25 - hop) * 0.5 : 0);
-    b.inner.scale.set(squash, 1 / squash, squash);
-    b.feet[0].position.x = 0.15 + Math.sin(b.phase) * 0.22;
-    b.feet[1].position.x = 0.15 - Math.sin(b.phase) * 0.22;
-    b.shadow.position.set(p.x, ground + 0.02, p.y);
-    b.shadow.scale.setScalar(1 - hop * 0.15);
+    b.lean += (Math.max(-0.35, Math.min(0.35, (turn / Math.max(dt, 1e-3)) * 0.05)) - b.lean) * Math.min(1, dt * 8);
+    const { root, body, feet, wiggle } = b.m;
+    root.position.set(p.x, ground, p.y);
+    root.rotation.set(0, -p.ang, 0);
+    body.position.y = hop * 0.45;
+    body.rotation.set(-b.lean, 0, -0.1);
+    const squash = 1 + (hop < 0.25 ? (0.25 - hop) * 0.6 : 0);
+    body.scale.set(squash, 1 / squash, squash);
+    feet[0].position.x = 0.1 + Math.sin(b.phase) * 0.3;
+    feet[1].position.x = 0.1 - Math.sin(b.phase) * 0.3;
+    wiggle.forEach((w, i) => (w.rotation.z = Math.sin(b.phase * 0.5 + i * 1.7) * 0.12));
+    if (b.crown) {
+      b.crown.position.set(0, 2.85 + body.position.y + Math.sin(this.time * 3) * 0.08, 0);
+      b.crown.rotation.y = this.time * 1.2;
+    }
+    const onLand = this.game && this.game.owner[p.cell] ? TERR_TOP + 0.03 : 0.03;
+    b.shadow.position.set(p.x + 0.15, onLand, p.y + 0.3);
+    b.shadow.scale.setScalar(1 - hop * 0.2);
   }
 
   // ---------- trails: chunky ribbons ----------
@@ -577,8 +472,13 @@ export class World3D {
       xs.push(pts[i]);
       zs.push(pts[i + 1]);
     }
-    xs.push(p.x);
-    zs.push(p.y);
+    {
+      const lx = xs[xs.length - 1], lz = zs[zs.length - 1];
+      const dl = Math.hypot(p.x - lx, p.y - lz);
+      const back = Math.min(dl, 0.25);
+      xs.push(p.x - ((p.x - lx) / (dl || 1)) * back);
+      zs.push(p.y - ((p.y - lz) / (dl || 1)) * back);
+    }
     // round off the corners (two Chaikin passes), keeping both ends in place
     let X = xs, Z = zs;
     for (let pass = 0; pass < 2 && X.length > 2; pass++) {
@@ -720,10 +620,10 @@ export class World3D {
     }
     // frame about 30 cells across the narrow side of the screen
     const aspect = this.camera.aspect;
-    const span = 19;
+    const span = 22;
     const fov = (this.camera.fov * Math.PI) / 180;
     const dist = span / (2 * Math.tan(fov / 2) * Math.min(aspect, 1));
-    const tilt = 0.95; // radians above the horizon
+    const tilt = 1.0; // radians above the horizon
     this.camera.position.set(this.cam.x, Math.sin(tilt) * dist, this.cam.z + Math.cos(tilt) * dist);
     this.camera.lookAt(this.cam.x, 0, this.cam.z);
 
@@ -753,6 +653,27 @@ export class World3D {
     (this.foam.material as THREE.MeshBasicMaterial).opacity = 0.75 + Math.sin(this.time * 1.4) * 0.25;
 
     this.updateBits(dt);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  /** model sheet: every character in a row, for checking the art (?sheet) */
+  showcase() {
+    this.level.clear();
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), new THREE.MeshBasicMaterial({ color: '#fbf7e6' }));
+    ground.rotation.x = -Math.PI / 2;
+    this.level.add(ground);
+    KINDS.forEach((k, i) => {
+      const id = i + 2;
+      const m = buildModel(k.id, three(color(id)), three(light(id)), three(dark(id)));
+      m.root.position.set((i % 4) * 3.6 - 5.4, 0, Math.floor(i / 4) * 4.2 - 2.1);
+      m.root.rotation.y = -Math.PI / 2 + 0.5; // face the camera, a little turned
+      this.level.add(m.root);
+    });
+    this.camera.position.set(0, 9, 11);
+    this.camera.lookAt(0, 0.6, 0);
+  }
+
+  renderShowcase() {
     this.renderer.render(this.scene, this.camera);
   }
 
