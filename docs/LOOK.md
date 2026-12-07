@@ -36,7 +36,7 @@ The owner wants this level of 3D quality. How it is made (from its JS bundle):
 
 1. DONE (2026-12-07) Materials + lighting: characters are MeshPhysicalMaterial plastic with clear coat; RoomEnvironment via PMREM (intensity 0.45). ACES made the cream ground grey and saturated land muddy, so we use **NeutralToneMapping** (exposure 1.0). Land tops get a self-glow (emissiveMap = pattern, 0.55) so they stay candy-bright.
 2. DONE (2026-12-07) Real soft shadows (PCFSoft, 2048 map, shadow box follows the camera) from characters, trees and land slabs. Character blob shadows and the painted territory shadow are off. Trails keep their fake shadow strip. Previous toon look is tagged `look-toon-v1` if we need to go back.
-3. Rounded/beveled edges: DONE for conquered land (2026-12-07): top edge curves down with a 0.2 bevel, contour pulled in along the field gradient, rim lighter than the land color (dark rim looked like an outline). Characters still to do.
+3. Rounded/beveled edges: DONE for conquered land (2026-12-07): top edge curves down with a 0.2 bevel, contour pulled in along the field gradient, rim lighter than the land color (dark rim looked like an outline). Then (owner: "bad, unpolished and dark"): pulling the top in caused torn spikes, so the bevel now grows outward from the outline; sides use the land color slightly deeper (no muddy plum); land top is matte (roughness 0.9, low env reflection) so it doesn't look dusty. Characters still to do.
 4. Optional, only if the phone keeps up: light ambient occlusion or bloom on the glow.
 
 ## Things to keep

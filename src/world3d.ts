@@ -360,8 +360,8 @@ export class World3D {
       const yBot = 0.03;
       const BEV = 0.2; // bevel radius
       const ARC = 5; // steps around the curve
-      const ct = three(dark(id));
-      const cb = three(mix(dark(id), [70, 45, 95], 0.35));
+      const ct = three(mix(color(id), [70, 45, 95], 0.12));
+      const cb = three(mix(color(id), [70, 45, 95], 0.3));
       const cr = three(mix(color(id), [255, 255, 255], 0.28)); // rim highlight, where it meets the top
       const cm = three(color(id));
       // inward direction at a contour point: the field's gradient (points toward the inside)
@@ -402,11 +402,7 @@ export class World3D {
           }
           const m = px.length;
           for (let k = 0; k < m; k++) {
-            if (edge[k]) {
-              const [gx, gz] = gradAt(px[k], pz[k]);
-              tx.push(px[k] + gx * BEV);
-              tz.push(pz[k] + gz * BEV);
-            } else {
+            {
               tx.push(px[k]);
               tz.push(pz[k]);
             }
@@ -421,10 +417,10 @@ export class World3D {
             // profile for both ends: straight wall, then a quarter circle curving in to the top
             const prof = (x: number, z: number) => {
               const [gx, gz] = gradAt(x, z);
-              const rows: number[][] = [[x, yBot, z, -gx, 0, -gz, cb.r, cb.g, cb.b]];
+              const rows: number[][] = [[x - gx * BEV, yBot, z - gz * BEV, -gx, 0, -gz, cb.r, cb.g, cb.b]];
               for (let q = 0; q <= ARC; q++) {
                 const th = (q / ARC) * (Math.PI / 2);
-                const inn = BEV * (1 - Math.cos(th));
+                const inn = BEV * (1 - Math.cos(th)) - BEV;
                 const y = yTop - BEV + BEV * Math.sin(th);
                 const c = (q < 2 ? ct.clone().lerp(cm, q / 2) : cm.clone().lerp(cr, (q - 2) / (ARC - 2)));
                 rows.push([x + gx * inn, y, z + gz * inn, -gx * Math.cos(th), Math.sin(th), -gz * Math.cos(th), c.r, c.g, c.b]);
@@ -467,7 +463,7 @@ export class World3D {
   }
 
   private topMats = new Map<string, THREE.Material>();
-  private wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, emissive: '#2a1a3a', emissiveIntensity: 0.2, side: THREE.DoubleSide });
+  private wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, envMapIntensity: 0.35, emissive: '#ffffff', emissiveIntensity: 0.08, side: THREE.DoubleSide });
   /** land shows its owner's pattern: paw prints, sprinkles, snowflakes... */
   private topMat(id: number) {
     const p = this.game?.players[id - 1];
@@ -477,7 +473,7 @@ export class World3D {
     if (!m) {
       const tex = patternTexture(kind, color(id));
       // a little self-glow in its own colors keeps the land candy-bright under realistic light
-      m = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: '#ffffff', emissiveIntensity: 0.55, roughness: 0.6, side: THREE.DoubleSide });
+      m = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: '#ffffff', emissiveIntensity: 0.62, roughness: 0.9, envMapIntensity: 0.25, side: THREE.DoubleSide });
       this.topMats.set(key, m);
     }
     return m;
