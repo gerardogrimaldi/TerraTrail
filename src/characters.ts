@@ -37,7 +37,8 @@ function toon(c: THREE.ColorRepresentation): THREE.Material {
   const key = new THREE.Color(c).getHexString();
   let m = mats.get(key);
   if (!m) {
-    m = new THREE.MeshToonMaterial({ color: c, gradientMap: ramp });
+    // shiny toy plastic: lit by the environment, soft clear coat on top
+    m = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.42, metalness: 0, clearcoat: 0.6, clearcoatRoughness: 0.28 });
     mats.set(key, m);
   }
   return m;
@@ -47,6 +48,7 @@ const flat = (c: THREE.ColorRepresentation) => new THREE.MeshBasicMaterial({ col
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, ink = 0.06): THREE.Mesh {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
+  m.castShadow = true;
   if (ink > 0) {
     // outline: the same shape, a bit bigger, inside-out and dark
     const o = new THREE.Mesh(geo, INK);

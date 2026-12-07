@@ -1,7 +1,8 @@
 // 3D look: a raised island country, thick paper territory, chunky trails and bouncy blob friends.
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { Game, Player } from './core/game.ts';
-import { buildModel, crown, KINDS, ramp, type Kind, type Model } from './characters.ts';
+import { buildModel, crown, KINDS, type Kind, type Model } from './characters.ts';
 import { patternTexture, TILE } from './patterns.ts';
 
 export type RGB = [number, number, number];
@@ -66,6 +67,7 @@ export class World3D {
   private tmp = new THREE.Object3D();
   private time = 0;
   readonly cam = new THREE.Vector3();
+  private sun!: THREE.DirectionalLight;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -73,10 +75,26 @@ export class World3D {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.scene.background = new THREE.Color('#6fd0ff');
     this.scene.fog = new THREE.Fog('#6fd0ff', 160, 400);
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#ffe6f0', 1.9));
-    const sun = new THREE.DirectionalLight('#fff6e8', 1.6);
-    sun.position.set(-30, 60, -20);
-    this.scene.add(sun);
+    // film-like color response and soft real shadows
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // environment light: what gives plastic its reflections and bright edges
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.45;
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#ffe6f0', 0.35));
+    const sun = new THREE.DirectionalLight('#fff3e2', 2.2);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const sc = sun.shadow.camera;
+    sc.left = -22; sc.right = 22; sc.top = 22; sc.bottom = -22; sc.near = 1; sc.far = 120;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.04;
+    sun.shadow.radius = 3;
+    this.sun = sun;
+    this.scene.add(sun, sun.target);
     this.scene.add(this.level);
 
     // the sea: a big soft plane
@@ -124,16 +142,17 @@ export class World3D {
     const check = document.createElement('canvas');
     check.width = check.height = 64;
     const cx = check.getContext('2d')!;
-    cx.fillStyle = '#fbf7e6';
+    cx.fillStyle = '#fbf5e2';
     cx.fillRect(0, 0, 64, 64);
-    cx.fillStyle = '#f2f6dc';
+    cx.fillStyle = '#f3f5dc';
     cx.fillRect(0, 0, 32, 32);
     cx.fillRect(32, 32, 32, 32);
     const checkTex = new THREE.CanvasTexture(check);
     checkTex.wrapS = checkTex.wrapT = THREE.RepeatWrapping;
     checkTex.repeat.set(0.25, 0.25);
     checkTex.colorSpace = THREE.SRGBColorSpace;
-    const island = new THREE.Mesh(geo, [new THREE.MeshBasicMaterial({ map: checkTex }), new THREE.MeshLambertMaterial({ color: '#f6c98a' })]);
+    const island = new THREE.Mesh(geo, [new THREE.MeshStandardMaterial({ map: checkTex, roughness: 0.9 }), new THREE.MeshStandardMaterial({ color: '#f6c98a', roughness: 0.8 })]);
+    island.receiveShadow = true;
     island.rotation.x = Math.PI / 2;
     island.position.y = -0.35;
     this.level.add(island);
@@ -184,6 +203,7 @@ export class World3D {
     const shadeMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: this.texShade, transparent: true, depthWrite: false }));
     shadeMesh.rotation.x = -Math.PI / 2;
     shadeMesh.position.set(W / 2 + 0.25, 0.015, H / 2 + 0.6);
+    shadeMesh.visible = false; // real shadows now
     this.level.add(shadeMesh);
 
     // little trees and flowers on free land
@@ -198,13 +218,14 @@ export class World3D {
       else if (r < 0.03) this.flowerCells.push(c);
     }
     const crown = new THREE.SphereGeometry(0.75, 10, 8);
-    this.trees = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ color: '#ffffff' }), this.treeCells.length);
-    this.trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.18, 0.7, 6), new THREE.MeshLambertMaterial({ color: '#b98a64' }), this.treeCells.length);
-    this.flowers = new THREE.InstancedMesh(new THREE.SphereGeometry(0.18, 6, 5), new THREE.MeshLambertMaterial(), this.flowerCells.length);
+    this.trees = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 }), this.treeCells.length);
+    this.trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.18, 0.7, 6), new THREE.MeshStandardMaterial({ color: '#b98a64', roughness: 0.7 }), this.treeCells.length);
+    this.flowers = new THREE.InstancedMesh(new THREE.SphereGeometry(0.18, 6, 5), new THREE.MeshStandardMaterial({ roughness: 0.5 }), this.flowerCells.length);
     const petal = ['#ff9fb6', '#ffe07a', '#ffffff', '#c7a6ff'];
     this.flowerCells.forEach((_, i) => this.flowers.setColorAt(i, new THREE.Color(petal[i % petal.length])));
     const greens = ['#9be3a8', '#b2e89a', '#8fdcbc'];
     this.treeCells.forEach((_, i) => this.trees.setColorAt(i, new THREE.Color(greens[i % 3])));
+    for (const m of [this.trees, this.trunks]) { m.castShadow = true; m.receiveShadow = true; }
     this.level.add(this.trees, this.trunks, this.flowers);
 
     for (const p of g.players) this.bodies.set(p.id, this.makeBody(p));
@@ -378,20 +399,27 @@ export class World3D {
         const tg = new THREE.BufferGeometry();
         tg.setAttribute('position', new THREE.Float32BufferAttribute(top, 3));
         tg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        tg.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(top.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
         const tm = new THREE.Mesh(tg, this.topMat(id));
+        tm.receiveShadow = true;
+        tm.castShadow = true;
         this.terrGroup.add(tm);
       }
       if (wall.length) {
         const wg = new THREE.BufferGeometry();
         wg.setAttribute('position', new THREE.Float32BufferAttribute(wall, 3));
         wg.setAttribute('color', new THREE.Float32BufferAttribute(wallCol, 3));
-        this.terrGroup.add(new THREE.Mesh(wg, this.wallMat));
+        wg.computeVertexNormals();
+        const wm = new THREE.Mesh(wg, this.wallMat);
+        wm.castShadow = true;
+        wm.receiveShadow = true;
+        this.terrGroup.add(wm);
       }
     }
   }
 
   private topMats = new Map<string, THREE.Material>();
-  private wallMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  private wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, emissive: '#2a1a3a', emissiveIntensity: 0.2, side: THREE.DoubleSide });
   /** land shows its owner's pattern: paw prints, sprinkles, snowflakes... */
   private topMat(id: number) {
     const p = this.game?.players[id - 1];
@@ -399,7 +427,9 @@ export class World3D {
     const key = `${id}:${kind}`;
     let m = this.topMats.get(key);
     if (!m) {
-      m = new THREE.MeshBasicMaterial({ map: patternTexture(kind, color(id)), side: THREE.DoubleSide });
+      const tex = patternTexture(kind, color(id));
+      // a little self-glow in its own colors keeps the land candy-bright under realistic light
+      m = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: '#ffffff', emissiveIntensity: 0.55, roughness: 0.6, side: THREE.DoubleSide });
       this.topMats.set(key, m);
     }
     return m;
@@ -439,7 +469,7 @@ export class World3D {
       Object.assign(b, this.makeBody(p));
     }
     b.m.root.visible = p.alive;
-    b.shadow.visible = p.alive;
+    b.shadow.visible = false;
     if (!p.alive) return;
     // stand on top of everything: land, territory and trails
     const ground = 0.78;
@@ -572,7 +602,7 @@ export class World3D {
     geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
     geo.setIndex(idx);
     if (!this.trailMats.has(p.id)) {
-      this.trailMats.set(p.id, new THREE.MeshToonMaterial({ color: '#ffffff', vertexColors: true, transparent: true, gradientMap: ramp, side: THREE.DoubleSide }));
+      this.trailMats.set(p.id, new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, transparent: true, roughness: 0.35, side: THREE.DoubleSide }));
     }
     const mat = this.trailMats.get(p.id)!;
     if (!mesh) {
@@ -606,7 +636,7 @@ export class World3D {
     // rounded start cap
     let cp = cap;
     if (!cp) {
-      cp = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshToonMaterial({ color: cTail, gradientMap: ramp }));
+      cp = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: cTail, roughness: 0.35 }));
       cp.scale.set(hw, ht, hw);
       this.level.add(cp);
       this.caps.set(p.id, cp);
@@ -707,6 +737,9 @@ export class World3D {
     const tilt = 1.0; // radians above the horizon
     this.camera.position.set(this.cam.x, Math.sin(tilt) * dist, this.cam.z + Math.cos(tilt) * dist);
     this.camera.lookAt(this.cam.x, 0, this.cam.z);
+    // the shadow box follows you, so shadows stay sharp wherever you are
+    this.sun.target.position.set(this.cam.x, 0, this.cam.z - 4);
+    this.sun.position.set(this.cam.x - 18, 40, this.cam.z - 16);
 
     this.glitterN = 0;
     for (const p of g.players) {
