@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#3b8fd0" />
+    <title>TerraTrail — claim the country</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="hud" hidden>
+      <div id="top">
+        <button id="back" aria-label="Back to map">‹</button>
+        <div id="info">
+          <div id="title"></div>
+          <div id="bar"><div id="fill"></div><div id="mark"></div></div>
+        </div>
+        <div id="pct">0%</div>
+      </div>
+      <ol id="board"></ol>
+      <canvas id="mini"></canvas>
+      <div id="hint">Drag anywhere to steer</div>
+    </div>
+
+    <div id="menu" class="screen">
+      <h1>Terra<span>Trail</span></h1>
+      <p class="sub">Leave your land, draw a loop, come back home.<br />Everything inside is yours. Don't let anyone touch your trail!</p>
+      <div id="levels"></div>
+    </div>
+
+    <div id="result" class="screen" hidden>
+      <div class="card">
+        <h2 id="rTitle"></h2>
+        <p id="rText"></p>
+        <div class="btns">
+          <button id="rNext" class="big">Next country</button>
+          <button id="rRetry" class="big">Play again</button>
+          <button id="rMenu">Map</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
